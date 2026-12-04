@@ -27,7 +27,7 @@ pub enum Error {
     CompressedRtfTooLarge(usize),
     #[error("UNCOMPRESSED RTF too large: {0}")]
     UncompressedRtfTooLarge(usize),
-    #[error("Expected COMPRESSETD RTF to be at least 16 bytes, found {0}")]
+    #[error("Expected COMPRESSED RTF to be at least 16 bytes, found {0}")]
     CompressedRtfTooSmall(usize)
 }
 
@@ -84,7 +84,10 @@ pub fn decompress_rtf(data: &[u8]) -> Result<String> {
 
             Ok(string_from_ascii(&output))
         }
-        UNCOMPRESSED => Ok(string_from_ascii(&data[16..])),
+        UNCOMPRESSED => {
+            let data_end = data.len().min(raw_size as usize + 16);
+            Ok(string_from_ascii(&data[16..data_end]))
+        }
         invalid => Err(Error::InvalidCompressionType(invalid)),
     }
 }
