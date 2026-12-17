@@ -251,35 +251,26 @@ where
                 .collect::<io::Result<BTreeMap<_, _>>>()?;
             let properties = AttachmentProperties { properties };
 
-            let attachment_method = AttachmentMethod::try_from(properties.attachment_method()?)?;
-            let data = match attachment_method {
-                AttachmentMethod::ByValue => {
-                    let binary_data = match properties
-                        .get(0x3701)
-                        .ok_or(MessagingError::AttachmentMessageObjectDataNotFound)?
-                    {
-                        PropertyValue::Binary(value) => value,
-                        invalid => {
-                            return Err(MessagingError::InvalidMessageObjectData(
-                                PropertyType::from(invalid),
-                            )
-                            .into())
-                        }
-                    };
-                    Some(AttachmentData::Binary(binary_data.clone()))
+            // PidTagAttachMethod may be absent: binary data then means afByValue.
+            let attachment_method = match properties.get(0x3705) {
+                Some(_) => AttachmentMethod::try_from(properties.attachment_method()?)?,
+                None if matches!(properties.get(0x3701), Some(PropertyValue::Binary(_))) => {
+                    AttachmentMethod::ByValue
                 }
-                AttachmentMethod::EmbeddedMessage => {
-                    let object_data = match properties
-                        .get(0x3701)
-                        .ok_or(MessagingError::AttachmentMessageObjectDataNotFound)?
-                    {
-                        PropertyValue::Object(value) => value,
-                        invalid => {
-                            return Err(MessagingError::InvalidMessageObjectData(
-                                PropertyType::from(invalid),
-                            )
-                            .into())
-                        }
+                None => AttachmentMethod::None,
+            };
+            let data = match attachment_method {
+                // An attachment may have no data at all: then it has none, which is no error.
+                AttachmentMethod::ByValue => match properties.get(0x3701) {
+                    Some(PropertyValue::Binary(binary_data)) => {
+                        Some(AttachmentData::Binary(binary_data.clone()))
+                    }
+                    _ => None,
+                },
+                AttachmentMethod::EmbeddedMessage => 'data: {
+                    let Some(PropertyValue::Object(object_data)) = properties.get(0x3701) else {
+                        // Absent or Null: the attachment has no data, which is no error.
+                        break 'data None;
                     };
 
                     let sub_node = object_data.node();
@@ -301,18 +292,10 @@ where
                         )?;
                     Some(AttachmentData::Message(message))
                 }
-                AttachmentMethod::Storage => {
-                    let object_data = match properties
-                        .get(0x3701)
-                        .ok_or(MessagingError::AttachmentMessageObjectDataNotFound)?
-                    {
-                        PropertyValue::Object(value) => value,
-                        invalid => {
-                            return Err(MessagingError::InvalidMessageObjectData(
-                                PropertyType::from(invalid),
-                            )
-                            .into())
-                        }
+                AttachmentMethod::Storage => 'data: {
+                    let Some(PropertyValue::Object(object_data)) = properties.get(0x3701) else {
+                        // Absent or Null: the attachment has no data, which is no error.
+                        break 'data None;
                     };
                     let sub_node = object_data.node();
                     let node = message
