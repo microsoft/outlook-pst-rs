@@ -711,14 +711,17 @@ impl PropertyValueReadWrite for PropertyValue {
             }
 
             PropertyType::MultipleGuid => {
-                let count = f.read_u32::<LittleEndian>()? as usize;
-                let mut values = Vec::with_capacity(count);
-                for _ in 0..count {
-                    let data1 = f.read_u32::<LittleEndian>()?;
-                    let data2 = f.read_u16::<LittleEndian>()?;
-                    let data3 = f.read_u16::<LittleEndian>()?;
+                // A fixed-size multi-valued property holds its values without a count
+                // (MS-PST 2.3.3.4.1).
+                let mut values = Vec::new();
+                let mut raw = [0; 16];
+                while f.read_exact(&mut raw).is_ok() {
+                    let mut value = &raw[..];
+                    let data1 = value.read_u32::<LittleEndian>()?;
+                    let data2 = value.read_u16::<LittleEndian>()?;
+                    let data3 = value.read_u16::<LittleEndian>()?;
                     let mut data4 = [0; 8];
-                    f.read_exact(&mut data4)?;
+                    value.read_exact(&mut data4)?;
                     values.push(GuidValue {
                         data1,
                         data2,
@@ -1189,5 +1192,32 @@ impl PropertyContextReadWrite<AnsiPstFile> for AnsiPropertyContext {
     ) -> io::Result<PropertyValue> {
         self.inner
             .read_property(f, encoding, block_btree, page_cache, value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_multiple_guid_has_no_count() {
+        let guid = |n: u8| GuidValue {
+            data1: 0x7E57_4A47,
+            data2: 0,
+            data3: 0,
+            data4: [0, 0, 0, 0, 0, 0, 0, n],
+        };
+        let value = PropertyValue::MultipleGuid(vec![guid(1), guid(2)]);
+
+        let mut data = Vec::new();
+        value.write(&mut data).unwrap();
+        assert_eq!(data.len(), 32);
+
+        let read = PropertyValue::read(&mut data.as_slice(), PropertyType::MultipleGuid).unwrap();
+        let PropertyValue::MultipleGuid(values) = read else {
+            panic!("not a MultipleGuid");
+        };
+        assert_eq!(values.len(), 2);
+        assert_eq!(values[1].data4[7], 2);
     }
 }
